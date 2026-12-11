@@ -1,0 +1,344 @@
+name: Build Bruquatch ST7789
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      SQUACHWATCH_REVISION: b90ea77a3f057604a2d4b11c9384bb28a00c57df
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch SquachWatch v1.52.0
+        run: |
+          git init firmware
+          git -C firmware remote add origin https://github.com/skizzophrenic/SquachWatch-CYD.git
+          git -C firmware fetch --depth=1 origin "$SQUACHWATCH_REVISION"
+          git -C firmware checkout --detach FETCH_HEAD
+      - name: Apply onboard tools patch
+        working-directory: firmware
+        run: |
+          cat > "$RUNNER_TEMP/bruquatch.patch" <<'BRUQUATCH_PATCH'
+          diff --git a/include/ui_settings.h b/include/ui_settings.h
+          index 8c45fe6..e7e0659 100644
+          --- a/include/ui_settings.h
+          +++ b/include/ui_settings.h
+          @@ -135,6 +135,8 @@ enum class SettingsRow : uint8_t {
+               FREE_ROLL,       // READY, or how long until the next: selecting it rolls
+               JOURNAL_0, JOURNAL_1, JOURNAL_2, JOURNAL_3, JOURNAL_4, JOURNAL_5, JOURNAL_6, JOURNAL_7, JOURNAL_8,
+               JOURNAL_9,
+          +    TOOLS_WIFI, TOOLS_BLE, TOOLS_SD, TOOLS_DISPLAY,
+          +    SD_0, SD_1, SD_2, SD_3, SD_4, SD_5, SD_PREV, SD_NEXT,
+               BACK,
+               COUNT,
+               NONE = 255
+          @@ -160,10 +162,11 @@ void    uiSettingsBarHeld(uint8_t part);
+           // Each page keeps its OWN scroll position, so leaving a page and coming back
+           // puts you where you were instead of at the top -- the list is long enough
+           // that losing your place was the most-felt annoyance on this screen.
+          -enum class SettingsPage : uint8_t { MAIN = 0, APPEARANCE = 1, SYSTEM = 2, DESK = 3, WATCH = 4, FONTS = 5, ALERT_CARD = 6, WARDRIVE = 7, JOURNAL = 8 };
+          +enum class SettingsPage : uint8_t { MAIN = 0, APPEARANCE = 1, SYSTEM = 2, DESK = 3, WATCH = 4, FONTS = 5, ALERT_CARD = 6, WARDRIVE = 7, JOURNAL = 8, TOOLS = 9, SD_FILES = 10 };
+           // Where UP goes from a page: FONTS sits inside APPEARANCE, the rest inside MAIN.
+           SettingsPage uiSettingsParentPage();
+           void         uiSettingsOpenPage(SettingsPage p);
+          +void         uiSettingsSdPage(int direction);
+           SettingsPage uiSettingsCurrentPage();
+           
+           // Kept so existing callers read the same. APPEARANCE only.
+          diff --git a/platformio.ini b/platformio.ini
+          index 9f4d7ac..e1788a3 100644
+          --- a/platformio.ini
+          +++ b/platformio.ini
+          @@ -195,6 +195,7 @@ build_flags =
+               -include $PROJECT_DIR/include/cyd_user_setup.h
+               ${env.nimble_flags_cyd}
+               -DSQUACH_MESH=1
+          +    -DBRUQUATCH=1
+           
+           ; ---- 2.8" board, ILI9341 variant -- same board as [env:cyd] above,
+           ; older panel batch. Only include/cyd_ili9341_user_setup.h differs
+          diff --git a/src/main.cpp b/src/main.cpp
+          index 21f1bc3..6c31aa7 100644
+          --- a/src/main.cpp
+          +++ b/src/main.cpp
+          @@ -11142,7 +11142,14 @@ void loop() {
+                               else if (barBtn == ButtonId::LOG)  { s_scanPickerOpen = false; enterRawScan(false); }
+                               else if (barBtn == ButtonId::CLR)  { s_scanPickerOpen = false; }
+                           } else if (barBtn == ButtonId::LOG)  { Squachy::trigger(Squachy::Event::LOG_OPENED); enterLog(); }
+          -                else if (barBtn == ButtonId::SCAN) { s_scanPickerOpen = true; }
+          +                else if (barBtn == ButtonId::SCAN) {
+          +#if BRUQUATCH
+          +                    enterSettings();
+          +                    uiSettingsOpenPage(SettingsPage::TOOLS);
+          +#else
+          +                    s_scanPickerOpen = true;
+          +#endif
+          +                }
+                           else if (boring && tp.y >= 20 && !Settings::backgroundLocked()) {
+                               // No Squachy to tap for this in boring mode — any tap
+                               // on the main content area (below the title bar, not
+          @@ -11977,7 +11984,7 @@ void loop() {
+                               }
+                               if (uiSettingsTapPinnedBack(*canvas, gestureStartX, gestureStartY,
+                                                            tft.width(), tft.height())) {
+          -                        if (uiSettingsCurrentPage() != SettingsPage::MAIN)
+          +                        if (uiSettingsCurrentPage() != SettingsPage::MAIN && uiSettingsCurrentPage() != SettingsPage::TOOLS)
+                                       uiSettingsOpenPage(uiSettingsParentPage());
+                                   else
+                                       enterClear();
+          @@ -12002,6 +12009,17 @@ void loop() {
+                                   // Tapping a tracking row stops it. This and the pill on
+                                   // CLEAR are the only two ways to end a watch short of a
+                                   // reboot; before either existed there were none.
+          +#if BRUQUATCH
+          +                        case SettingsRow::TOOLS_WIFI: enterRawScan(false); break;
+          +                        case SettingsRow::TOOLS_BLE: enterRawScan(true); break;
+          +                        case SettingsRow::TOOLS_DISPLAY: uiSettingsOpenPage(SettingsPage::APPEARANCE); break;
+          +                        case SettingsRow::TOOLS_SD:
+          +                            uiSettingsSdPage(0);
+          +                            uiSettingsOpenPage(SettingsPage::SD_FILES);
+          +                            break;
+          +                        case SettingsRow::SD_PREV: uiSettingsSdPage(-1); break;
+          +                        case SettingsRow::SD_NEXT: uiSettingsSdPage(1); break;
+          +#endif
+                                   case SettingsRow::WATCH_TARGET:
+                                       engine.clearWatch();
+                                       Theme::showToast("WATCH STOPPED", nullptr, Theme::CYAN);
+          diff --git a/src/theme.cpp b/src/theme.cpp
+          index dbb62b2..8296386 100644
+          --- a/src/theme.cpp
+          +++ b/src/theme.cpp
+          @@ -932,7 +932,11 @@ void drawButtonBar(TFT_eSPI& t, ButtonId highlighted, ButtonBarMode mode) {
+                   drawButton(t, g.x[2], g.y, g.w[2], g.h, "[ BACK ]", highlighted == ButtonId::CLR);
+                   return;
+               }
+          -    drawButton(t, g.x[0], g.y, g.w[0], g.h, "[ SCAN ]", highlighted == ButtonId::SCAN);
+          +    const char* scanLabel = "[ SCAN ]";
+          +#if BRUQUATCH
+          +    if (mode == ButtonBarMode::MAIN) scanLabel = "[ TOOLS ]";
+          +#endif
+          +    drawButton(t, g.x[0], g.y, g.w[0], g.h, scanLabel, highlighted == ButtonId::SCAN);
+               drawButton(t, g.x[1], g.y, g.w[1], g.h, "[ LOG ]",  highlighted == ButtonId::LOG);
+           #if defined(STICKS3)
+               // On the StickS3 that slot opens FOB MODE, the keychain screen.
+          diff --git a/src/ui_rawscan.cpp b/src/ui_rawscan.cpp
+          index 341aa52..8956559 100644
+          --- a/src/ui_rawscan.cpp
+          +++ b/src/ui_rawscan.cpp
+          @@ -793,7 +793,11 @@ if (!Theme::stillBackdrop(t)) switch (Settings::background()) {
+           #endif
+               char title[32];
+               snprintf(title, sizeof(title), ">> %s SCAN <<", isBle ? "BLE" : "WIFI");
+          +#if BRUQUATCH
+          +    Theme::drawTitleBar(t, isBle ? "BLE | MONITOR PAUSED" : "WI-FI | MONITOR PAUSED");
+          +#else
+               Theme::drawTitleBar(t, title);
+          +#endif
+           
+               // No viewport needed now that the background above already covers
+               // this whole strip directly at its real screen position -- drawn
+          diff --git a/src/ui_settings.cpp b/src/ui_settings.cpp
+          index 95edbd1..5acfad4 100644
+          --- a/src/ui_settings.cpp
+          +++ b/src/ui_settings.cpp
+          @@ -27,6 +27,9 @@
+           #include "wigle_up.h"   // the WARDRIVE page's upload rows
+           #include "encounters.h" // the FIELD JOURNAL page
+           #include <Arduino.h>
+          +#if BRUQUATCH
+          +#include <SD.h>
+          +#endif
+           
+           // Was 16, which put the first row's top edge 4px ABOVE the bottom of the
+           // title bar's 20px icon box (Theme::ICON_BOX_H) -- so the strip a thumb
+          @@ -39,7 +42,8 @@ static const int TOP_MARGIN = 32;
+           
+           // One scroll position per page, not one shared: see SettingsPage in the header.
+           static SettingsPage s_page = SettingsPage::MAIN;
+          -static int g_scrollFor[9] = { 0, 0, 0, 0, 0, 0, 0, 0, 0 };   // one per SettingsPage
+          +static bool s_toolsDisplay = false;
+          +static int g_scrollFor[static_cast<uint8_t>(SettingsPage::SD_FILES) + 1] = {};   // one per SettingsPage
+           // The bar's width while it is up, else 0: the pinned BACK strip stops short
+           // of it. Set by every draw and every bar measurement; the strip's own tap
+           // test runs after a draw, so it always agrees with what is on the screen.
+          @@ -535,6 +539,47 @@ struct DisplayItem {
+               SettingsRow row;   // only meaningful when !isHeader
+           };
+           
+          +#if BRUQUATCH
+          +static constexpr int SD_PAGE_SIZE = 6;
+          +static const SettingsRow TOOL_ROWS[] = {
+          +    SettingsRow::TOOLS_WIFI, SettingsRow::TOOLS_BLE, SettingsRow::TOOLS_SD, SettingsRow::TOOLS_DISPLAY,
+          +};
+          +static const SettingsRow SD_ROWS[] = {
+          +    SettingsRow::SD_0, SettingsRow::SD_1, SettingsRow::SD_2,
+          +    SettingsRow::SD_3, SettingsRow::SD_4, SettingsRow::SD_5,
+          +    SettingsRow::SD_PREV, SettingsRow::SD_NEXT,
+          +};
+          +static int sdPage = 0;
+          +static int sdCount = 0;
+          +static bool sdHasNext = false;
+          +static char sdNames[SD_PAGE_SIZE][32] = {};
+          +static const char* sdStatus = "NO CARD";
+          +
+          +void uiSettingsSdPage(int direction) {
+          +    if ((direction < 0 && sdPage == 0) || (direction > 0 && !sdHasNext)) return;
+          +    sdPage = direction == 0 ? 0 : sdPage + direction;
+          +    sdCount = 0;
+          +    sdHasNext = false;
+          +    File root = SD.open("/", FILE_READ);
+          +    sdStatus = root && root.isDirectory() ? "EMPTY" : "NO CARD";
+          +    if (root && root.isDirectory()) {
+          +        const int offset = sdPage * SD_PAGE_SIZE;
+          +        for (int i = 0; i <= offset + SD_PAGE_SIZE; ++i) {
+          +            File entry = root.openNextFile(FILE_READ);
+          +            if (!entry) break;
+          +            if (i == offset + SD_PAGE_SIZE) {
+          +                sdHasNext = true;
+          +                break;
+          +            }
+          +            if (i < offset) continue;
+          +            snprintf(sdNames[sdCount++], sizeof(sdNames[0]), "%s%.27s",
+          +                     entry.isDirectory() ? "/" : "", entry.name());
+          +        }
+          +    }
+          +    g_scrollFor[static_cast<uint8_t>(SettingsPage::SD_FILES)] = 0;
+          +}
+          +#endif
+          +
+           static uint8_t buildDisplayList(DisplayItem* out) {
+               SettingsRow rows[LIST_MAX_N + 2];   // + the two tracking rows
+               uint8_t n = 0;
+          @@ -553,6 +598,20 @@ static uint8_t buildDisplayList(DisplayItem* out) {
+           #endif
+           #if defined(TWATCH_S3)
+               else if (s_page == SettingsPage::WATCH)  { src = WATCH_ROWS;     srcN = WATCH_ROWS_N; }
+          +#endif
+          +#if BRUQUATCH
+          +    if (s_page == SettingsPage::TOOLS || s_page == SettingsPage::SD_FILES) {
+          +        uint8_t count = 0;
+          +        if (s_page == SettingsPage::TOOLS) {
+          +            for (auto row : TOOL_ROWS) out[count++] = { false, RowGroupId::SYSTEM, row };
+          +        } else {
+          +            for (int i = 0; i < (sdCount ? sdCount : 1); ++i)
+          +                out[count++] = { false, RowGroupId::SYSTEM, SD_ROWS[i] };
+          +            if (sdPage > 0) out[count++] = { false, RowGroupId::SYSTEM, SettingsRow::SD_PREV };
+          +            if (sdHasNext) out[count++] = { false, RowGroupId::SYSTEM, SettingsRow::SD_NEXT };
+          +        }
+          +        return count;
+          +    }
+           #endif
+               // The tracking rows come first on the main page, and only when a target is
+               // actually set -- the whole point is that a watch stops being invisible.
+          @@ -1002,6 +1061,7 @@ void uiSettingsInit(TFT_eSPI& t) {
+               // visit -- carrying it across a fresh entry would drop you mid-list with
+               // no idea why.
+               s_page = SettingsPage::MAIN;
+          +    s_toolsDisplay = false;
+               for (uint8_t i = 0; i < sizeof g_scrollFor / sizeof g_scrollFor[0]; i++) g_scrollFor[i] = 0;
+               // Any pending question dies with the screen. Coming back to Settings and
+               // finding a confirm panel still up from last time would be answering
+          @@ -1147,6 +1207,10 @@ void uiSettingsScroll(int delta) {
+           }
+           
+           void uiSettingsOpenPage(SettingsPage p) {
+          +    if (p == SettingsPage::APPEARANCE && s_page == SettingsPage::TOOLS)
+          +        s_toolsDisplay = true;
+          +    else if (p != SettingsPage::FONTS && p != SettingsPage::ALERT_CARD && p != SettingsPage::APPEARANCE)
+          +        s_toolsDisplay = false;
+               s_page = p;
+               // Deliberately NOT resetting g_scroll: each page keeps its own position,
+               // so coming back to a page puts you where you left it. That is the whole
+          @@ -1156,6 +1220,8 @@ void uiSettingsOpenPage(SettingsPage p) {
+           
+           SettingsPage uiSettingsCurrentPage() { return s_page; }
+           SettingsPage uiSettingsParentPage() {
+          +    if (s_page == SettingsPage::SD_FILES) return SettingsPage::TOOLS;
+          +    if (s_page == SettingsPage::APPEARANCE && s_toolsDisplay) return SettingsPage::TOOLS;
+               if (s_page == SettingsPage::FONTS || s_page == SettingsPage::ALERT_CARD) return SettingsPage::APPEARANCE;
+           #if defined(TWATCH_S3)
+               if (s_page == SettingsPage::WARDRIVE) return SettingsPage::WATCH;   // its row is on WATCH SETTINGS
+          @@ -1918,6 +1984,18 @@ static void rowContent(SettingsRow r, const DetectionEngine& eng, char* valBuf,
+                   case SettingsRow::ALERT_DESK:
+                       label = "SUNSET BEHIND"; value = Settings::alertSunset() ? "YES" : "NO";
+                       break;
+          +#if BRUQUATCH
+          +        case SettingsRow::TOOLS_WIFI: label = "WI-FI NETWORKS"; value = ">"; break;
+          +        case SettingsRow::TOOLS_BLE: label = "BLE DEVICES"; value = ">"; break;
+          +        case SettingsRow::TOOLS_SD: label = "MICROSD FILES"; value = ">"; break;
+          +        case SettingsRow::TOOLS_DISPLAY: label = "DISPLAY SETTINGS"; value = ">"; break;
+          +        case SettingsRow::SD_PREV: label = "< PREVIOUS PAGE"; break;
+          +        case SettingsRow::SD_NEXT: label = "NEXT PAGE >"; break;
+          +        case SettingsRow::SD_0: case SettingsRow::SD_1: case SettingsRow::SD_2:
+          +        case SettingsRow::SD_3: case SettingsRow::SD_4: case SettingsRow::SD_5:
+          +            label = sdCount ? sdNames[static_cast<uint8_t>(r) - static_cast<uint8_t>(SettingsRow::SD_0)] : sdStatus;
+          +            break;
+          +#endif
+                   case SettingsRow::FONT_MENUS:   label = "MENUS";   value = nullptr; break;
+                   case SettingsRow::FONT_TEXT:    label = "TEXT";    value = nullptr; break;
+                   case SettingsRow::FONT_BUTTONS: label = "BUTTONS"; value = nullptr; break;
+          @@ -1994,6 +2072,8 @@ if (!Theme::stillBackdrop(t)) switch (Settings::background()) {
+               else if (s_page == SettingsPage::ALERT_CARD) pageTitle = ">> ALERT CARD <<";
+               else if (s_page == SettingsPage::WARDRIVE) pageTitle = ">> WARDRIVE <<";
+               else if (s_page == SettingsPage::JOURNAL) pageTitle = ">> FIELD JOURNAL <<";
+          +    else if (s_page == SettingsPage::TOOLS) pageTitle = ">> BRUCE TOOLS <<";
+          +    else if (s_page == SettingsPage::SD_FILES) pageTitle = ">> MICROSD FILES <<";
+               Theme::drawTitleBar(t, pageTitle);
+           
+               // +6, not +4: four group headers plus the two tracking rows.
+          BRUQUATCH_PATCH
+          git apply --check "$RUNNER_TEMP/bruquatch.patch"
+          git apply "$RUNNER_TEMP/bruquatch.patch"
+      - name: Install build tools
+        run: python -m pip install 'platformio==6.2.0' 'esptool==4.11.0'
+      - name: Build CYD ST7789
+        working-directory: firmware
+        shell: bash
+        run: |
+          set -o pipefail
+          pio run -e cyd 2>&1 | tee "$RUNNER_TEMP/bruquatch-build.log"
+      - name: Merge and verify firmware
+        working-directory: firmware
+        run: |
+          build=.pio/build/cyd
+          image=Bruquatch-v1.52.0-CYD-ST7789.bin
+          python -m esptool --chip esp32 merge_bin \
+            -o "$image" --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            0x1000 "$build/bootloader.bin" 0x8000 "$build/partitions.bin" \
+            0x10000 "$build/firmware.bin"
+          python - "$image" <<'PYTHON'
+          from pathlib import Path
+          import sys
+
+          image = Path(sys.argv[1]).read_bytes()
+          build = Path(".pio/build/cyd")
+          if len(image) > 4 * 1024 * 1024 or image[0x1000] != 0xE9:
+              raise SystemExit("Invalid merged ESP32 flash image")
+          for offset, name in ((0x8000, "partitions.bin"), (0x10000, "firmware.bin")):
+              data = (build / name).read_bytes()
+              if not data or image[offset:offset + len(data)] != data:
+                  raise SystemExit(f"Missing {name} at {offset:#x}")
+          PYTHON
+          sha256sum "$image" > "${image%.bin}.sha256"
+      - name: Upload merged image and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bruquatch-v1.52.0-CYD-ST7789
+          path: |
+            firmware/Bruquatch-v1.52.0-CYD-ST7789.bin
+            firmware/Bruquatch-v1.52.0-CYD-ST7789.sha256
+          if-no-files-found: error
+      - name: Upload compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bruquatch-ST7789-build-log
+          path: ${{ runner.temp }}/bruquatch-build.log
+          if-no-files-found: ignore
