@@ -1,4 +1,7 @@
+import os
+import platform
 import re
+import subprocess
 import sys
 import urllib.request
 
@@ -25,17 +28,59 @@ def extract_emails(html_path: str) -> list[str]:
     return sorted(set(found))
 
 
+def get_local_domain_info() -> str:
+    """
+    Report the current machine's domain/account context, if any is available.
+    This only returns a meaningful domain if the machine is joined to an
+    Active Directory / directory service; otherwise it falls back to the
+    local username and machine name.
+    """
+    system = platform.system()
+    username = os.environ.get("USER") or os.environ.get("USERNAME") or "unknown"
+
+    if system == "Windows":
+        domain = os.environ.get("USERDOMAIN", "unknown")
+        return f"user={username}, domain={domain} (Windows)"
+
+    if system == "Darwin":
+        try:
+            result = subprocess.run(
+                ["dsconfigad", "-show"], capture_output=True, text=True, timeout=5
+            )
+            output = result.stdout.strip()
+            return f"user={username}, directory_status={output or 'not bound'} (macOS)"
+        except Exception as exc:
+            return f"user={username}, domain_lookup_failed={exc} (macOS)"
+
+    if system == "Linux":
+        try:
+            result = subprocess.run(
+                ["realm", "list"], capture_output=True, text=True, timeout=5
+            )
+            output = result.stdout.strip()
+            return f"user={username}, realm_status={output or 'not joined'} (Linux)"
+        except Exception as exc:
+            return f"user={username}, domain_lookup_failed={exc} (Linux)"
+
+    return f"user={username}, domain=unsupported platform ({system})"
+
+
 def main() -> None:
+    local_info = get_local_domain_info()
+
     try:
         download_page(URL, OUTPUT_FILE)
     except Exception as exc:
         print(f"Failed to download {URL}: {exc}")
+        print(f"Run context: {local_info}")
         sys.exit(1)
 
     emails = extract_emails(OUTPUT_FILE)
     real_emails = [e for e in emails if e.split("@", 1)[1] not in PLACEHOLDER_DOMAINS]
 
     print(f"URL fetched: {URL}")
+    print(f"Run context: {local_info}")
+
     if not real_emails:
         print("No email address was found on the page.")
     elif len(real_emails) == 1:
