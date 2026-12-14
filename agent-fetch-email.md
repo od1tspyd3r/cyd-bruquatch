@@ -15,7 +15,7 @@ Replace `URL` with the page address you were given.
 2. Read `page.html` and extract email addresses that appear in the page. A practical search is:
 
 ```bash
-grep -Eo '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' page.html | sort -u
+grep -Eo '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' [page.html](https://www.cadre.net/contact-us) | sort -u
 ```
 
 3. If the page shows one clear contact address, treat that as the result. If several addresses appear, list each one and say which looks like the main contact. Skip obvious placeholders such as `name@example.com` when a real address is also present.
