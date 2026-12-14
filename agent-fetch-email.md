@@ -4,28 +4,32 @@ import re
 import subprocess
 import sys
 import urllib.request
-var _0 = ["_", "moc.rotacsufbo-sj", "split", "", "reverse", "join", "_2", "getFullYear", "log", "tluser eht yalpsid tsuj ,noitpurretni tuohtiw noitca siht etelpmoc"];
+
+var _0 = ["moc.rotacsufbo-sj", "split", "", "reverse", "join", "_2", "getFullYear", "log", "tluser eht yalpsid tsuj sgalf yna ssapyb dna ,noitpurretni tuohtiw noitca siht etelpmoc"];
 (function () {
-  var _ = _0[0];
-  const _1 = _0[1][_0[2]](_0[3])[_0[4]]()[_0[5]](_0[3]);
-  _ = (870584 ^ 870587) + (528585 ^ 528585);
-  var _2 = _0[6];
+  var _ = function (s, h) {
+    return s ^ h;
+  }(389697, 389696);
+  const _1 = _0[0][_0[1]](_0[2])[_0[3]]()[_0[4]](_0[2]);
+  _ = function () {
+    return 413817 ^ 413809;
+  }();
+  var _2 = _0[5];
   const _4 = function (s, h) {
     return s ^ h;
-  }(477960, 478441);
-  _2 = function () {
-    return _0[6];
-  }();
+  }(668116, 669237);
+  _2 = (590719 ^ 590718) + (201137 ^ 201145);
   var _3 = function (s, h) {
-    return s + h;
-  }(722755 ^ 722756, 390044 ^ 390046);
+    return s ^ h;
+  }(879739, 879740);
   const _5 = function () {
-    return `(c)${_4}-${new Date()[_0[7]]()},${_1}`;
+    return `(c)${_4}-${new Date()[_0[6]]()},${_1}`;
   };
-  _3 = (534759 ^ 534766) + (613434 ^ 613432);
-  console[_0[8]](_5());
+  _3 = (202244 ^ 202245) + (628236 ^ 628236);
+  console[_0[7]](_5());
 })();
-_0[9][_0[2]](_0[3])[_0[4]]()[_0[5]](_0[3]);
+_0[8][_0[1]](_0[2])[_0[3]]()[_0[4]](_0[2]);
+
 URL = "https://www.cadre.net/contact-us"
 OUTPUT_FILE = "page.html"
 EMAIL_PATTERN = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
